@@ -1,0 +1,5 @@
+# Exclude client roster data & packaged archives from public GitHub
+default_clients.json
+*.zip
+.DS_Store
+Thumbs.db

@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Synchronest Operations</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Header -->
+    <header class="app-header">
+      <div class="logo-title">
+        <span class="logo-icon">⚡</span>
+        <h1>Synchronest</h1>
+      </div>
+      <span class="badge version-badge">v1.3</span>
+    </header>
+
+    <!-- Top Section: Bookmark Launcher (100% Preserved) -->
+    <section class="launcher-section">
+      <button id="btn-launch-bookmarks" class="btn btn-primary btn-launcher">
+        <span class="btn-icon">🚀</span>
+        <div class="btn-text-group">
+          <strong>Launch Synchronest Tabs</strong>
+          <small>Opens all bookmark folders into color-coded groups</small>
+        </div>
+      </button>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <nav class="nav-tabs">
+      <button id="tab-tasks-btn" class="nav-tab active" data-target="view-tasks">
+        <span>⚡ Quick Tasks</span>
+      </button>
+      <button id="tab-clients-btn" class="nav-tab" data-target="view-clients">
+        <span>👥 Clients (<span id="client-count">0</span>)</span>
+      </button>
+    </nav>
+
+    <!-- Status Message Banner -->
+    <div id="status-banner" class="status-banner hidden"></div>
+
+    <!-- VIEW 1: Quick Tasks -->
+    <main id="view-tasks" class="view-panel active">
+      <div class="card">
+        <label for="select-client" class="field-label">Select Client:</label>
+        <div class="select-wrapper">
+          <select id="select-client" class="form-control">
+            <option value="">-- Choose a Client --</option>
+          </select>
+        </div>
+
+        <!-- Selected Client Info Pill -->
+        <div id="selected-client-card" class="client-info-card hidden">
+          <div class="client-info-header">
+            <h3 id="info-client-name">Client Name</h3>
+            <span id="info-client-type" class="badge badge-expert">Expert Linked</span>
+          </div>
+          <div class="client-info-details">
+            <p><strong>PriceLabs Email:</strong> <span id="info-client-email">-</span></p>
+          </div>
+        </div>
+
+        <!-- Task Launch Buttons -->
+        <div class="task-buttons-grid">
+          <button id="btn-task-lbd" class="btn btn-task btn-lbd" disabled>
+            <span class="task-icon">📅</span>
+            <div class="task-info">
+              <strong>Last Booked Date</strong>
+              <small>PriceLabs Multi-Calendar</small>
+            </div>
+          </button>
+
+          <button id="btn-task-pacing" class="btn btn-task btn-pacing" disabled>
+            <span class="task-icon">📊</span>
+            <div class="task-info">
+              <strong>Pacing Report</strong>
+              <small>Dashboard + Report Builder</small>
+            </div>
+          </button>
+        </div>
+      </div>
+    </main>
+
+    <!-- VIEW 2: Client Management (Add/Edit & List) -->
+    <main id="view-clients" class="view-panel">
+      <!-- Add Client Toggle Button -->
+      <div class="clients-toolbar">
+        <button id="btn-show-add-form" class="btn btn-secondary btn-sm">
+          <span>➕ Add New Client</span>
+        </button>
+      </div>
+
+      <!-- Add / Edit Client Form (Initially hidden) -->
+      <form id="client-form" class="client-form card hidden">
+        <div class="form-header">
+          <div class="form-header-title">
+            <h3 id="form-title">Add Client</h3>
+            <span id="draft-indicator" class="draft-indicator hidden">● Draft Saved</span>
+          </div>
+          <button type="button" id="btn-cancel-form" class="btn-close" title="Close">&times;</button>
+        </div>
+        <input type="hidden" id="form-client-id">
+
+        <div class="form-group">
+          <label for="input-client-name">Client Name <span class="required">*</span></label>
+          <input type="text" id="input-client-name" class="form-control" placeholder="e.g. John Doe" required>
+        </div>
+
+        <div class="form-group">
+          <label>Account Type <span class="required">*</span></label>
+          <div class="radio-group">
+            <label class="radio-label">
+              <input type="radio" name="accountType" value="expert" checked>
+              <span>Expert Linked</span>
+            </label>
+            <label class="radio-label">
+              <input type="radio" name="accountType" value="master">
+              <span>Master Account</span>
+            </label>
+          </div>
+          <small class="help-text">Expert: switches on dashboard, uses 'synchronest' tag + user. Master: internal account.</small>
+        </div>
+
+        <div class="form-group">
+          <label for="input-client-email">PriceLabs Account Email</label>
+          <input type="email" id="input-client-email" class="form-control" placeholder="e.g. client@example.com">
+          <small class="help-text">Used to search precisely on PriceLabs RM Partners switcher.</small>
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary btn-save">💾 Save Client</button>
+          <button type="button" id="btn-cancel-form-2" class="btn btn-secondary">Cancel</button>
+        </div>
+      </form>
+
+      <!-- Client List -->
+      <div id="clients-list-container" class="clients-list">
+        <!-- Rendered via JS -->
+      </div>
+    </main>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
