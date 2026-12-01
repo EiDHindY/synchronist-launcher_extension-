@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Synchronest Launcher & Operations",
-  "version": "1.3",
-  "description": "Launches Synchronest tab groups and manages daily PriceLabs client workflows.",
+  "version": "2.0",
+  "description": "Launches Synchronest tab groups, syncs team client lists, and automates PriceLabs Expert & Master workflows.",
   "permissions": [
     "tabs",
     "tabGroups",
@@ -11,7 +11,8 @@
     "scripting"
   ],
   "host_permissions": [
-    "*://app.pricelabs.co/*"
+    "*://app.pricelabs.co/*",
+    "*://desk.synchronest.com/*"
   ],
   "icons": {
     "128": "icon.png"
