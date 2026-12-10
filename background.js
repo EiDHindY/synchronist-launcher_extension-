@@ -1,4 +1,4 @@
-// Synchronest Launcher & Operations Background Service Worker (v2.0)
+// Synchronest Launcher & Operations Background Service Worker (v2.1)
 
 const MASTER_ACCOUNT_EMAIL = "admin@synchronest.com";
 const MASTER_USER_LABEL = "Synchronest";
@@ -37,9 +37,10 @@ async function seedBundledClientsIfNeeded() {
   const bundled = await readBundledDefaultClients();
   if (bundled.length === 0) return { seededCount: 0 };
 
-  const stored = await chrome.storage.local.get(["clients"]);
+  const stored = await chrome.storage.local.get(["clients", "removedClientKeys"]);
   const existing = Array.isArray(stored.clients) ? stored.clients : [];
   const existingKeys = new Set(existing.map(normalizeClientKey));
+  const removedKeys = new Set(Array.isArray(stored.removedClientKeys) ? stored.removedClientKeys : []);
   const now = new Date().toISOString();
 
   let seededCount = 0;
@@ -56,7 +57,7 @@ async function seedBundledClientsIfNeeded() {
       source: "bundled"
     };
     const key = normalizeClientKey(normalizedItem);
-    if (key && !existingKeys.has(key)) {
+    if (key && !existingKeys.has(key) && !removedKeys.has(key)) {
       existingKeys.add(key);
       existing.push(normalizedItem);
       seededCount++;
@@ -72,11 +73,13 @@ async function seedBundledClientsIfNeeded() {
 chrome.runtime.onInstalled.addListener(() => {
   chrome.storage.local.remove(["syncProgress"]).catch(() => {});
   seedBundledClientsIfNeeded().catch(console.error);
+  injectInterceptorIntoOpenDeskTabs().catch(console.error);
 });
 
 chrome.runtime.onStartup.addListener(() => {
   chrome.storage.local.remove(["syncProgress"]).catch(() => {});
   seedBundledClientsIfNeeded().catch(console.error);
+  injectInterceptorIntoOpenDeskTabs().catch(console.error);
 });
 
 // ============================================================================
@@ -2467,6 +2470,8 @@ async function launchClientTask(client, taskType) {
       index: tab2.index + 1
     });
 
+    deskTabClients.set(tab3.id, client);
+
     scheduleTabAutomation(tab2.id, automateReportBuilderFilter, [
       client.email || "",
       client.name,
@@ -3192,11 +3197,19 @@ function buildMasterClientEntry(tagClean, now) {
 }
 
 async function mergeSyncedClients(scannedExperts, scannedMasterTags) {
-  const stored = await chrome.storage.local.get(["clients", "ignoredMasterTags", "pendingMasterCandidates"]);
-  const existing = Array.isArray(stored.clients) ? stored.clients : [];
+  const stored = await chrome.storage.local.get([
+    "clients",
+    "ignoredMasterTags",
+    "pendingMasterCandidates",
+    "removedClientKeys",
+    "myClientKeys"
+  ]);
+  let existing = Array.isArray(stored.clients) ? stored.clients : [];
   const ignoredSet = new Set(
     (Array.isArray(stored.ignoredMasterTags) ? stored.ignoredMasterTags : []).map((t) => String(t).trim().toLowerCase())
   );
+  const removedKeys = new Set(Array.isArray(stored.removedClientKeys) ? stored.removedClientKeys : []);
+  const myClientKeys = new Set(Array.isArray(stored.myClientKeys) ? stored.myClientKeys : []);
   const existingPending = Array.isArray(stored.pendingMasterCandidates) ? stored.pendingMasterCandidates : [];
   const pendingMap = new Map();
   for (const item of existingPending) {
@@ -3206,6 +3219,94 @@ async function mergeSyncedClients(scannedExperts, scannedMasterTags) {
   }
 
   const now = new Date().toISOString();
+  const scannedEmailSet = new Set();
+  const scannedByName = new Map();
+  for (const exp of scannedExperts) {
+    const emailKey = (exp.email || "").trim().toLowerCase();
+    const nameKey = (exp.name || "").trim().toLowerCase();
+    if (!emailKey) continue;
+    scannedEmailSet.add(emailKey);
+    removedKeys.delete("expert_email:" + emailKey);
+    if (!scannedByName.has(nameKey)) scannedByName.set(nameKey, []);
+    scannedByName.get(nameKey).push({ name: exp.name.trim(), email: emailKey });
+  }
+
+  const isAutoManagedExpert = (c) => {
+    if (!c || c.accountType !== "expert") return false;
+    return c.source === "bundled" || (c.id || "").startsWith("client_exp_") || Boolean(c.lastSeenAt);
+  };
+
+  const existingAutoExpertCount = existing.filter(isAutoManagedExpert).length;
+  const canPruneStaleExperts =
+    scannedExperts.length > 0 &&
+    scannedExperts.length >= Math.max(5, Math.floor(existingAutoExpertCount * 0.5));
+
+  const newNames = [];
+  const updatedNames = [];
+  const removedNames = [];
+  let addedCount = 0;
+  let updatedCount = 0;
+  let removedCount = 0;
+  let newCandidatesCount = 0;
+  let filteredOutCount = 0;
+  let ignoredSkippedCount = 0;
+
+  // 1a. Prune or migrate stale auto-synced/bundled Expert accounts no longer present on pl_experts_dashboard
+  if (canPruneStaleExperts) {
+    const liveEmailsAlreadyInExisting = new Set(
+      existing
+        .filter((c) => c.accountType === "expert" && c.email)
+        .map((c) => c.email.trim().toLowerCase())
+    );
+    const prunedList = [];
+
+    for (const c of existing) {
+      const em = (c.email || "").trim().toLowerCase();
+      if (isAutoManagedExpert(c) && em && !scannedEmailSet.has(em)) {
+        const oldKey = normalizeClientKey(c);
+        const nameKey = (c.name || "").trim().toLowerCase();
+        const sameNameLive = scannedByName.get(nameKey) || [];
+        const unaddedLiveWithSameName = sameNameLive.filter((s) => !liveEmailsAlreadyInExisting.has(s.email));
+
+        if (unaddedLiveWithSameName.length === 1) {
+          // Email changed in PriceLabs for the same client name -> migrate in-place
+          const replacement = unaddedLiveWithSameName[0];
+          const newKey = "expert_email:" + replacement.email;
+          if (oldKey) removedKeys.add(oldKey);
+          if (oldKey && myClientKeys.has(oldKey)) {
+            myClientKeys.delete(oldKey);
+            myClientKeys.add(newKey);
+          }
+          liveEmailsAlreadyInExisting.add(replacement.email);
+          prunedList.push({
+            ...c,
+            name: replacement.name,
+            email: replacement.email,
+            syncStatus: c.syncStatus === "new" ? "new" : "updated",
+            updatedAt: now,
+            lastSeenAt: now
+          });
+          updatedCount++;
+          updatedNames.push(replacement.name);
+        } else {
+          // Stale entry (removed from RM Partners or replaced by an already-existing duplicate)
+          if (oldKey) removedKeys.add(oldKey);
+          if (oldKey && myClientKeys.has(oldKey)) {
+            myClientKeys.delete(oldKey);
+            if (sameNameLive.length === 1) {
+              myClientKeys.add("expert_email:" + sameNameLive[0].email);
+            }
+          }
+          removedCount++;
+          removedNames.push(c.name);
+        }
+      } else {
+        prunedList.push(c);
+      }
+    }
+    existing = prunedList;
+  }
+
   const byEmail = new Map();
   const byMasterKey = new Map();
   const byExpertName = new Map();
@@ -3220,15 +3321,7 @@ async function mergeSyncedClients(scannedExperts, scannedMasterTags) {
     }
   });
 
-  const newNames = [];
-  const updatedNames = [];
-  let addedCount = 0;
-  let updatedCount = 0;
-  let newCandidatesCount = 0;
-  let filteredOutCount = 0;
-  let ignoredSkippedCount = 0;
-
-  // 1. Merge Experts directly (all Expert Partner clients are real accounts)
+  // 1b. Merge live Experts from pl_experts_dashboard
   for (const exp of scannedExperts) {
     const emailKey = exp.email.trim().toLowerCase();
     const nameKey = exp.name.trim().toLowerCase();
@@ -3327,6 +3420,7 @@ async function mergeSyncedClients(scannedExperts, scannedMasterTags) {
     timestamp: now,
     addedCount,
     updatedCount,
+    removedCount,
     expertTotal: scannedExperts.length,
     masterTotal: scannedMasterTags.length,
     masterCandidatesCount: updatedPending.length,
@@ -3335,12 +3429,15 @@ async function mergeSyncedClients(scannedExperts, scannedMasterTags) {
     ignoredSkippedCount,
     totalClients: existing.length,
     newNames,
-    updatedNames
+    updatedNames,
+    removedNames
   };
 
   await chrome.storage.local.set({
     clients: existing,
     pendingMasterCandidates: updatedPending,
+    removedClientKeys: Array.from(removedKeys),
+    myClientKeys: Array.from(myClientKeys),
     lastSyncSummary
   });
   return lastSyncSummary;
@@ -3604,8 +3701,12 @@ async function syncClientsFromPriceLabs() {
     const candPart = summary.masterCandidatesCount > 0
       ? ` ${summary.masterCandidatesCount} Master name candidate(s) ready to review (${summary.filteredOutCount} property/code tags auto-filtered).`
       : ` All Master tags clean (${summary.filteredOutCount} property/code tags filtered).`;
-    const doneMessage = summary.addedCount > 0 || summary.updatedCount > 0
-      ? `Sync complete! +${summary.addedCount} Experts added, ${summary.updatedCount} updated.${candPart}`
+    const syncParts = [];
+    if (summary.addedCount > 0) syncParts.push(`+${summary.addedCount} added`);
+    if (summary.updatedCount > 0) syncParts.push(`${summary.updatedCount} updated`);
+    if (summary.removedCount > 0) syncParts.push(`${summary.removedCount} stale removed`);
+    const doneMessage = syncParts.length > 0
+      ? `Sync complete! (${syncParts.join(", ")}).${candPart}`
       : `Sync complete (${summary.expertTotal} Experts).${candPart}`;
 
     await setSyncProgress({ active: false, message: "", doneMessage, finishedAt: Date.now() });
@@ -3665,4 +3766,944 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     cleanupMasterList(request.mode).then(sendResponse);
     return true;
   }
+
+  if (request.action === "remember_desk_context") {
+    rememberDeskClickContext(request, sender.tab).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+
+  if (request.action === "remember_pricelabs_tab_account") {
+    if (sender.tab?.id && request.email) {
+      tabExpectedAccounts.set(sender.tab.id, {
+        email: String(request.email).trim().toLowerCase(),
+        timestamp: Date.now()
+      });
+    }
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (request.action === "open_desk_listing") {
+    handleOpenDeskListing(request, sender.tab)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ success: false, message: err.message }));
+    return true;
+  }
 });
+
+// ============================================================================
+// 9. Pacing Desk -> PriceLabs Listing Auto-Switcher (#sn-account)
+// ============================================================================
+
+const deskTabClients = new Map();
+const handledDeskListingTabs = new Set();
+const recentDeskContexts = [];
+const tabExpectedAccounts = new Map();
+
+function stripSnAccountHash(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    const match = (u.hash || "").match(/sn-account=([^&]+)/i);
+    const snAccountId = match ? decodeURIComponent(match[1]).trim() : "";
+    if (/^#?sn-account=/i.test(u.hash || "")) {
+      u.hash = "";
+    }
+    return { cleanUrl: u.toString(), snAccountId, listingId: u.searchParams.get("listings") || "" };
+  } catch (_) {
+    return { cleanUrl: rawUrl, snAccountId: "", listingId: "" };
+  }
+}
+
+function installPacingDeskLinkInterceptor() {
+  if (window.__synchDeskInterceptorInstalled) return;
+  window.__synchDeskInterceptorInstalled = true;
+
+  const extractReportClientName = () => {
+    const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, null);
+    let node;
+    while ((node = walker.nextNode())) {
+      const txt = (node.nodeValue || "").trim();
+      if (!txt || !/pacing window:/i.test(txt)) continue;
+      let cur = node.parentElement;
+      for (let depth = 0; depth < 5 && cur && cur !== document.body; depth++) {
+        const full = (cur.innerText || cur.textContent || "").replace(/\s+/g, " ").trim();
+        if (/pacing window:/i.test(full) && !full.includes("Reset to all accounts")) {
+          const rect = cur.getBoundingClientRect();
+          if (rect.top < 260 && rect.width >= 150 && rect.height >= 20 && rect.height <= 70) {
+            let before = full.split(/pacing window:/i)[0] || "";
+            before = before.replace(/^report\b[\s·:|–-]*/i, "").replace(/[\s·:|–-]+$/g, "").trim();
+            if (!before || /^(all accounts|all properties|custom|select report|\d+\s+accounts?)$/i.test(before)) {
+              return "";
+            }
+            return before;
+          }
+        }
+        cur = cur.parentElement;
+      }
+    }
+    return "";
+  };
+
+  const extractRowContext = (anchor) => {
+    const rowEl = anchor.closest("tr, [role='row']") || anchor.parentElement?.parentElement || anchor.parentElement;
+    if (!rowEl) return { rowListingName: "", rowSubtitle: "" };
+    const cell = anchor.closest("td, th, [role='cell'], [role='gridcell']") || rowEl;
+    const rawLines = (cell.innerText || cell.textContent || "")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !/^(month|revpar|revenue|occupancy)/i.test(l));
+    return {
+      rowListingName: rawLines[0] || "",
+      rowSubtitle: rawLines[1] || ""
+    };
+  };
+
+  const buildPayload = (anchor) => {
+    const rawUrl = anchor.href;
+    let snAccountId = "";
+    let cleanUrl = rawUrl;
+    let listingId = "";
+    try {
+      const u = new URL(rawUrl);
+      const match = (u.hash || "").match(/sn-account=([^&]+)/i);
+      snAccountId = match ? decodeURIComponent(match[1]).trim() : "";
+      if (/^#?sn-account=/i.test(u.hash || "")) {
+        u.hash = "";
+      }
+      cleanUrl = u.toString();
+      listingId = u.searchParams.get("listings") || "";
+    } catch (_) {}
+
+    const reportClientName = extractReportClientName();
+    const { rowListingName, rowSubtitle } = extractRowContext(anchor);
+    return { rawUrl, cleanUrl, snAccountId, listingId, reportClientName, rowListingName, rowSubtitle };
+  };
+
+  const findPriceLabsListingAnchor = (target) => {
+    const anchor = target?.closest?.('a[href*="app.pricelabs.co"]');
+    if (!anchor || !anchor.href) return null;
+    if (!anchor.href.includes("/pricing") && !anchor.href.includes("listings=")) return null;
+    return anchor;
+  };
+
+  const onPointerActivate = (e) => {
+    if (!chrome?.runtime?.id) return;
+    if (e.type === "click" && e.button !== 0) return;
+    if (e.type === "auxclick" && e.button !== 1) return;
+
+    const anchor = findPriceLabsListingAnchor(e.target);
+    if (!anchor) return;
+
+    const payload = buildPayload(anchor);
+    const openInBackground = e.type === "auxclick" || e.ctrlKey || e.metaKey || e.shiftKey;
+
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation?.();
+
+    try {
+      chrome.runtime.sendMessage({
+        action: "open_desk_listing",
+        ...payload,
+        openInBackground
+      }, (resp) => {
+        if (chrome.runtime.lastError || !resp?.handled) {
+          window.open(payload.rawUrl, "_blank", "noopener");
+        }
+      });
+    } catch (_) {
+      window.open(payload.rawUrl, "_blank", "noopener");
+    }
+  };
+
+  const onPreContext = (e) => {
+    if (!chrome?.runtime?.id) return;
+    const anchor = findPriceLabsListingAnchor(e.target);
+    if (!anchor) return;
+    const payload = buildPayload(anchor);
+    try {
+      chrome.runtime.sendMessage({ action: "remember_desk_context", ...payload }, () => {
+        void chrome.runtime.lastError;
+      });
+    } catch (_) {}
+  };
+
+  document.addEventListener("click", onPointerActivate, true);
+  document.addEventListener("auxclick", onPointerActivate, true);
+  document.addEventListener("contextmenu", onPreContext, true);
+}
+
+function installPriceLabsSessionTracker() {
+  if (window.__synchPriceLabsTrackerInstalled) return;
+  window.__synchPriceLabsTrackerInstalled = true;
+
+  const readCurrentBannerEmail = () => {
+    const bodyText = document.body?.innerText || "";
+    if (/no listings to show/i.test(bodyText)) return "";
+    const m = bodyText.match(/logged into the account\s*\(\s*UID\s*:\s*[^)]+\)\s*with email\s*([^\s\n]+)/i);
+    if (m) return m[1].trim().toLowerCase();
+    const fb = bodyText.match(/with email\s*([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/i);
+    return fb ? fb[1].trim().toLowerCase() : "";
+  };
+
+  const recordOnListingClick = (e) => {
+    if (!chrome?.runtime?.id) return;
+    const target = e.target;
+    if (!target || !target.closest) return;
+    const btn = target.closest('button, a, [role="button"]');
+    if (!btn) return;
+    const text = (btn.innerText || btn.textContent || "").trim().toLowerCase();
+    const href = btn.getAttribute("href") || btn.href || "";
+    const isListingOpen = text.includes("review prices") || href.includes("listings=");
+    if (!isListingOpen) return;
+
+    const email = readCurrentBannerEmail();
+    if (!email) return;
+    try {
+      chrome.runtime.sendMessage({ action: "remember_pricelabs_tab_account", email }, () => {
+        void chrome.runtime.lastError;
+      });
+    } catch (_) {}
+  };
+
+  document.addEventListener("click", recordOnListingClick, true);
+  document.addEventListener("auxclick", recordOnListingClick, true);
+}
+
+async function injectPriceLabsSessionTracker(tabId) {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      func: installPriceLabsSessionTracker
+    });
+  } catch (_) {}
+}
+
+async function injectDeskInterceptor(tabId) {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      func: installPacingDeskLinkInterceptor
+    });
+  } catch (_) {}
+}
+
+async function injectInterceptorIntoOpenDeskTabs() {
+  try {
+    const deskTabs = await chrome.tabs.query({ url: "*://desk.synchronest.com/*" });
+    for (const tab of deskTabs) {
+      if (tab.id) await injectDeskInterceptor(tab.id);
+    }
+    const plTabs = await chrome.tabs.query({ url: "*://app.pricelabs.co/*" });
+    for (const tab of plTabs) {
+      if (tab.id && !(tab.url || "").includes("pl_experts_dashboard")) {
+        await injectPriceLabsSessionTracker(tab.id);
+      }
+    }
+  } catch (_) {}
+}
+
+async function rememberDeskClickContext(payload, senderTab) {
+  recentDeskContexts.unshift({
+    ...payload,
+    senderTabId: senderTab?.id || null,
+    timestamp: Date.now()
+  });
+  if (recentDeskContexts.length > 20) recentDeskContexts.length = 20;
+}
+
+function readActivePriceLabsSessionInPage() {
+  const bodyText = document.body?.innerText || "";
+  const emailMatch = bodyText.match(/logged into the account\s*\(\s*UID\s*:\s*([^)]+)\)\s*with email\s*([^\s\n]+)/i);
+  if (emailMatch) {
+    return { uid: emailMatch[1].trim(), email: emailMatch[2].trim().toLowerCase() };
+  }
+  const fallbackMatch = bodyText.match(/with email\s*([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/i);
+  return { uid: "", email: fallbackMatch ? fallbackMatch[1].trim().toLowerCase() : "" };
+}
+
+let lastKnownPriceLabsEmail = "";
+
+async function getCurrentOpenPriceLabsSession() {
+  try {
+    const tabs = await chrome.tabs.query({ url: "*://app.pricelabs.co/*" });
+    tabs.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0));
+    for (const tab of tabs) {
+      const url = tab.url || "";
+      if (!tab.id || url.includes("pl_experts_dashboard") || url.includes("sign_in") || url.includes("login")) continue;
+      try {
+        const [{ result }] = await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: readActivePriceLabsSessionInPage
+        });
+        if (result?.email) {
+          lastKnownPriceLabsEmail = result.email;
+          return result;
+        }
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return { uid: "", email: lastKnownPriceLabsEmail };
+}
+
+async function resolveDeskClientCandidates({ snAccountId, reportClientName, rowSubtitle, senderTabId }) {
+  const stored = await chrome.storage.local.get(["clients", "snAccountMap"]);
+  const clients = Array.isArray(stored.clients) ? stored.clients : [];
+  const snAccountMap = stored.snAccountMap && typeof stored.snAccountMap === "object" ? stored.snAccountMap : {};
+
+  const candidates = [];
+  const seenKeys = new Set();
+  const pushCandidate = (item, reason) => {
+    if (!item) return;
+    const accountType = item.accountType === "master" ? "master" : "expert";
+    const email = accountType === "master" ? MASTER_ACCOUNT_EMAIL : (item.email || "").trim().toLowerCase();
+    const name = (item.name || "").trim();
+    const key = email ? `${accountType}:${email}` : `${accountType}:name:${name.toLowerCase()}`;
+    if (!key || seenKeys.has(key)) return;
+    seenKeys.add(key);
+    candidates.push({
+      name: name || (accountType === "master" ? MASTER_USER_LABEL : ""),
+      email,
+      accountType,
+      tag: item.tag || name,
+      searchByNameOnly: !email,
+      reason
+    });
+  };
+
+  // 1. Exact previously verified #sn-account ID mapping
+  if (snAccountId && snAccountMap[snAccountId]) {
+    pushCandidate(snAccountMap[snAccountId], "cached_sn_account");
+  }
+
+  const reportLow = (reportClientName || "").trim().toLowerCase();
+  const subLow = (rowSubtitle || "").trim().toLowerCase();
+
+  // 2. Client launched on this Pacing Desk tab (disambiguates duplicate names like Adam Magyar)
+  const tabClient = senderTabId ? deskTabClients.get(senderTabId) : null;
+  if (tabClient && (!reportLow || (tabClient.name || "").trim().toLowerCase() === reportLow)) {
+    pushCandidate(tabClient, "tab_launched_client");
+  }
+
+  // 3. Exact match of the REPORT bar client name against saved clients
+  if (reportLow) {
+    const exactMatches = clients.filter((c) => {
+      const cName = (c.name || "").trim().toLowerCase();
+      const cTag = (c.tag || "").trim().toLowerCase();
+      return cName === reportLow || (c.accountType === "master" && cTag === reportLow);
+    });
+    // Prefer Expert matches before Master, and newest/most-recently-seen entries first
+    exactMatches.sort((a, b) => {
+      const typeDiff = (a.accountType === "expert" ? 0 : 1) - (b.accountType === "expert" ? 0 : 1);
+      if (typeDiff !== 0) return typeDiff;
+      const aTime = Date.parse(a.lastSeenAt || a.updatedAt || a.createdAt || 0) || 0;
+      const bTime = Date.parse(b.lastSeenAt || b.updatedAt || b.createdAt || 0) || 0;
+      return bTime - aTime;
+    });
+    for (const c of exactMatches) {
+      pushCandidate(c, "report_client_match");
+    }
+
+    // Fallback: search by name on pl_experts_dashboard if stored email(s) went stale, then Master
+    pushCandidate({ name: reportClientName.trim(), email: "", accountType: "expert" }, "unsynced_expert_name");
+    pushCandidate({ name: MASTER_USER_LABEL, email: MASTER_ACCOUNT_EMAIL, accountType: "master" }, "master_fallback");
+  }
+
+  // 4. Fallback if REPORT bar was generic ("All accounts"): try row subtitle match
+  if (!reportLow && subLow) {
+    const subMatches = clients.filter((c) => {
+      const cName = (c.name || "").trim().toLowerCase();
+      const cTag = (c.tag || "").trim().toLowerCase();
+      return cName === subLow || (c.accountType === "master" && cTag === subLow);
+    });
+    for (const c of subMatches) {
+      pushCandidate(c, "row_subtitle_match");
+    }
+  }
+
+  // 5. Final safety net: Master account
+  pushCandidate({ name: MASTER_USER_LABEL, email: MASTER_ACCOUNT_EMAIL, accountType: "master" }, "master_safety_net");
+
+  return candidates;
+}
+
+async function saveSnAccountMapping(snAccountId, candidate) {
+  if (!snAccountId || !candidate || (!candidate.email && !candidate.name)) return;
+  try {
+    const stored = await chrome.storage.local.get(["snAccountMap"]);
+    const map = stored.snAccountMap && typeof stored.snAccountMap === "object" ? stored.snAccountMap : {};
+    map[snAccountId] = {
+      name: candidate.name,
+      email: candidate.email,
+      accountType: candidate.accountType,
+      tag: candidate.tag || candidate.name,
+      updatedAt: new Date().toISOString()
+    };
+    await chrome.storage.local.set({ snAccountMap: map });
+  } catch (_) {}
+}
+
+function inspectPriceLabsListingStateInPage(listingId) {
+  return new Promise((resolve) => {
+    const readBanner = () => {
+      const bodyText = document.body?.innerText || "";
+      const emailMatch = bodyText.match(/logged into the account\s*\(\s*UID\s*:\s*([^)]+)\)\s*with email\s*([^\s\n]+)/i);
+      if (emailMatch) {
+        return { uid: emailMatch[1].trim(), email: emailMatch[2].trim().toLowerCase() };
+      }
+      const fallback = bodyText.match(/with email\s*([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/i);
+      return { uid: "", email: fallback ? fallback[1].trim().toLowerCase() : "" };
+    };
+
+    let ticks = 0;
+    let noListingsStreak = 0;
+    const maxTicks = 48; // ~12s
+    const timer = setInterval(() => {
+      ticks++;
+      const url = window.location.href || "";
+      if (url.includes("sign_in") || url.includes("login")) {
+        clearInterval(timer);
+        resolve({ status: "needs_login", banner: readBanner() });
+        return;
+      }
+
+      const bodyLow = (document.body?.innerText || "").toLowerCase();
+      const banner = readBanner();
+
+      if (bodyLow.includes("no listings to show") || bodyLow.includes("no listings match the applied filters")) {
+        noListingsStreak++;
+        if (noListingsStreak >= 2) {
+          clearInterval(timer);
+          resolve({ status: "no_listings", banner });
+        }
+        return;
+      }
+      noListingsStreak = 0;
+
+      const hasCalendarOrListing =
+        bodyLow.includes("configure prices") ||
+        bodyLow.includes("help me choose a base price") ||
+        bodyLow.includes("review prices") ||
+        (listingId && bodyLow.includes(listingId.toLowerCase())) ||
+        /showing\s+[1-9]\d*\//.test(bodyLow);
+
+      if (hasCalendarOrListing) {
+        clearInterval(timer);
+        resolve({ status: "loaded", banner });
+        return;
+      }
+
+      if (ticks >= maxTicks) {
+        clearInterval(timer);
+        resolve({ status: "timeout", banner });
+      }
+    }, 250);
+  });
+}
+
+function automatePriceLabsSwitchCandidate(targetEmail, targetName, finalDestination, fastFailMs = 2500) {
+  return new Promise((resolve) => {
+    console.log(`[Synchronest] Switching PriceLabs account to ${targetName || targetEmail} (${targetEmail || "by name"})...`);
+
+    let overlay = document.getElementById("synchronest-status-overlay");
+    if (!overlay) {
+      overlay = document.createElement("div");
+      overlay.id = "synchronest-status-overlay";
+      overlay.style.cssText = `
+        position: fixed;
+        top: 18px;
+        right: 24px;
+        background: #0c0b0a;
+        color: #f5f5f4;
+        border: 1px solid rgba(212, 163, 115, 0.55);
+        border-radius: 8px;
+        padding: 10px 15px;
+        font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        font-size: 12.5px;
+        box-shadow: 0 12px 28px rgba(0,0,0,0.65);
+        z-index: 999999;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      `;
+      overlay.innerHTML = `
+        <svg width="22" height="22" viewBox="0 0 28 28" fill="none" style="flex-shrink:0"><rect x="0.75" y="0.75" width="26.5" height="26.5" rx="6" fill="#f5f5f4"/><path d="M18.6 9.8C18.2 8.2 16.5 7.4 14.1 7.4C11.4 7.4 9.6 8.7 9.6 10.6C9.6 12.6 11.4 13.4 14.3 13.9C17.1 14.4 18.8 15.3 18.8 17.5C18.8 19.7 16.8 21 13.8 21C10.9 21 9.1 19.8 8.7 17.9" stroke="#111111" stroke-width="2.6" stroke-linecap="round"/></svg>
+        <div>
+          <strong style="color: #d4a373; display: block; font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase;">Synchronest · Switching</strong>
+          <span id="synch-overlay-msg" style="font-size: 12px; color: #f5f5f4;">Looking up ${targetName || targetEmail}...</span>
+        </div>
+      `;
+      document.body.appendChild(overlay);
+    }
+
+    const setStatus = (msg) => {
+      const el = document.getElementById("synch-overlay-msg");
+      if (el) el.textContent = msg;
+    };
+
+    const triggerInputChange = (input, value) => {
+      input.focus();
+      const prevValue = input.value;
+      const protoSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      if (protoSetter) protoSetter.call(input, value);
+      else input.value = value;
+      if (input._valueTracker) {
+        input._valueTracker.setValue(prevValue === value ? "__synch_force__" : prevValue);
+      }
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Enter" }));
+    };
+
+    const cleanEmail = (targetEmail || "").toLowerCase().trim();
+    const cleanName = (targetName || "").toLowerCase().trim();
+    const searchTerm = cleanEmail || (targetName || "").trim();
+
+    let cardsReadyAt = null;
+    let attempts = 0;
+    const maxAttempts = 60;
+
+    const timer = setInterval(() => {
+      attempts++;
+      const url = window.location.href || "";
+      if (url.includes("sign_in") || url.includes("login")) {
+        clearInterval(timer);
+        setStatus("Please log in to PriceLabs first.");
+        resolve({ success: false, reason: "needs_login" });
+        return;
+      }
+
+      const bodyText = document.body?.innerText || "";
+      const cardsLoaded = bodyText.includes("@") || (cardsReadyAt !== null);
+      const searchInput = document.querySelector('input[placeholder*="Search" i], input[type="search"], input[type="text"]');
+
+      if (searchInput && (cardsLoaded || attempts > 8)) {
+        if (cardsReadyAt === null && bodyText.includes("@")) {
+          cardsReadyAt = Date.now();
+        }
+        if (searchInput.value !== searchTerm) {
+          setStatus(`Searching: ${targetName || searchTerm}`);
+          triggerInputChange(searchInput, searchTerm);
+          if (cardsReadyAt === null) cardsReadyAt = Date.now();
+        }
+
+        const candidateCards = Array.from(document.querySelectorAll("div, a, tr, li, button"));
+        const matches = candidateCards.filter((el) => {
+          if (el.closest("#synchronest-status-overlay")) return false;
+          const text = (el.innerText || el.textContent || "").toLowerCase();
+          const matchesTerm = cleanEmail ? text.includes(cleanEmail) : (cleanName && text.includes(cleanName));
+          return matchesTerm && text.length < 250 && el.offsetHeight > 20 && el.offsetWidth > 40;
+        });
+
+        if (matches.length > 0) {
+          clearInterval(timer);
+
+          let cardContainer = null;
+          for (const m of matches) {
+            let p = m;
+            while (p && p !== document.body) {
+              const isTile = p.classList.contains("ant-card") ||
+                             p.getAttribute("role") === "button" ||
+                             (p.offsetWidth > 150 && p.offsetWidth < 650 && p.offsetHeight > 35 && p.offsetHeight < 220);
+              if (isTile) {
+                cardContainer = p;
+                break;
+              }
+              p = p.parentElement;
+            }
+            if (cardContainer) break;
+          }
+
+          if (!cardContainer) {
+            matches.sort((a, b) => (a.innerText?.length || 999) - (b.innerText?.length || 999));
+            cardContainer = matches[0];
+          }
+
+          setStatus(`Found ${targetName || searchTerm}! Switching...`);
+          cardContainer.style.outline = "2px solid #10b981";
+
+          setTimeout(() => {
+            cardContainer.scrollIntoView({ behavior: "smooth", block: "center" });
+
+            const simulateFullClick = (el) => {
+              if (!el) return;
+              el.focus?.();
+              el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
+              el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
+              el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+              el.click?.();
+            };
+
+            simulateFullClick(cardContainer);
+            const clickableChild = cardContainer.querySelector('a, button, [role="button"]');
+            if (clickableChild && clickableChild !== cardContainer) simulateFullClick(clickableChild);
+            if (matches[0] && matches[0] !== cardContainer) simulateFullClick(matches[0]);
+
+            setStatus("Account selected! Opening property...");
+            resolve({ success: true });
+
+            let redirected = false;
+            const navWatcher = setInterval(() => {
+              if (!window.location.href.includes("pl_experts_dashboard")) {
+                clearInterval(navWatcher);
+                redirected = true;
+                window.location.href = finalDestination;
+              }
+            }, 150);
+
+            setTimeout(() => {
+              clearInterval(navWatcher);
+              if (!redirected) {
+                redirected = true;
+                window.location.href = finalDestination;
+              }
+            }, 1800);
+          }, 350);
+          return;
+        }
+
+        if (cardsReadyAt !== null && (Date.now() - cardsReadyAt) >= fastFailMs) {
+          clearInterval(timer);
+          resolve({ success: false, reason: "not_found" });
+          return;
+        }
+      }
+
+      if (attempts >= maxAttempts) {
+        clearInterval(timer);
+        setStatus(`Could not find ${searchTerm}.`);
+        resolve({ success: false, reason: "timeout" });
+      }
+    }, 200);
+  });
+}
+
+async function switchCandidateAndOpenListing(tabId, candidate, cleanUrl, listingId, { skipDashboardReload = false } = {}) {
+  if (!skipDashboardReload) {
+    await chrome.tabs.update(tabId, { url: "https://app.pricelabs.co/pl_experts_dashboard" });
+    await waitForTabComplete(tabId, (u) => u.includes("pl_experts_dashboard") || u.includes("sign_in"), 20000);
+  }
+
+  const tabNow = await chrome.tabs.get(tabId);
+  if ((tabNow.url || "").includes("sign_in") || (tabNow.url || "").includes("login")) {
+    return { switched: false, reason: "needs_login" };
+  }
+
+  const fastFailMs = candidate.searchByNameOnly ? 1400 : 1600;
+  const [{ result: switchRes }] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: automatePriceLabsSwitchCandidate,
+    args: [candidate.email || "", candidate.name || "", cleanUrl, fastFailMs]
+  });
+
+  if (!switchRes?.success) {
+    return { switched: false, reason: switchRes?.reason || "not_found" };
+  }
+
+  // Ensure the tab lands on the exact property URL even if PriceLabs initially redirects to /pricing or /dashboard
+  const redirected = await new Promise((resolve) => {
+    let settled = false;
+    let fallbackCheckTimer = null;
+    let hardTimeout = null;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(fallbackCheckTimer);
+      clearTimeout(hardTimeout);
+      chrome.tabs.onUpdated.removeListener(onUpd);
+      resolve(ok);
+    };
+
+    const isTargetUrl = (u) => {
+      if (!u || u.includes("pl_experts_dashboard")) return false;
+      if (listingId) return u.includes(`listings=${listingId}`);
+      return u === cleanUrl || u.includes("/pricing");
+    };
+
+    const onUpd = (uId, changeInfo, uTab) => {
+      if (uId !== tabId || changeInfo.status !== "complete") return;
+      const u = uTab.url || "";
+      if (isTargetUrl(u) || u.includes("sign_in") || u.includes("login")) {
+        finish(true);
+      } else if ((u.includes("/pricing") || u.includes("/dashboard")) && !u.includes("pl_experts_dashboard")) {
+        chrome.tabs.update(tabId, { url: cleanUrl }).catch(() => {});
+      }
+    };
+
+    chrome.tabs.onUpdated.addListener(onUpd);
+    fallbackCheckTimer = setTimeout(() => {
+      chrome.tabs.get(tabId, (t) => {
+        if (settled) return;
+        const u = t?.url || "";
+        if (isTargetUrl(u)) {
+          finish(true);
+        } else if (!u.includes("pl_experts_dashboard")) {
+          chrome.tabs.update(tabId, { url: cleanUrl }).catch(() => {});
+        }
+      });
+    }, 3800);
+
+    hardTimeout = setTimeout(() => finish(true), 12000);
+  });
+
+  return { switched: redirected };
+}
+
+async function verifyAndRecoverListingTab(tabId, { cleanUrl, listingId, snAccountId, candidates, initialIndex = 0, failedOnDashboard = false }) {
+  try {
+    let candidateIdx = initialIndex;
+    let lastTriedCandidate = initialIndex > 0 ? candidates[initialIndex - 1] : null;
+    const triedKeys = new Set();
+    if (lastTriedCandidate) {
+      triedKeys.add(`${lastTriedCandidate.accountType}:${lastTriedCandidate.email || lastTriedCandidate.name}`);
+    }
+
+    const waitForListingPage = () => waitForTabComplete(
+      tabId,
+      (u) => u.includes("app.pricelabs.co") && !u.includes("pl_experts_dashboard") && (
+        !listingId || u.includes(`listings=${listingId}`) || u.includes("sign_in") || u.includes("login")
+      ),
+      20000
+    );
+
+    const tryRemainingCandidatesOnDashboard = async (bannerEmail = "", skipReloadFirst = false) => {
+      let alreadyOnDashboard = skipReloadFirst;
+      while (candidateIdx < candidates.length) {
+        const cand = candidates[candidateIdx++];
+        const key = `${cand.accountType}:${cand.email || cand.name}`;
+        if (triedKeys.has(key)) continue;
+        if (cand.email && bannerEmail && bannerEmail === cand.email) {
+          triedKeys.add(key);
+          continue;
+        }
+        triedKeys.add(key);
+        lastTriedCandidate = cand;
+
+        const switchAttempt = await switchCandidateAndOpenListing(tabId, cand, cleanUrl, listingId, {
+          skipDashboardReload: alreadyOnDashboard
+        });
+        alreadyOnDashboard = true;
+
+        if (switchAttempt.switched) {
+          if (cand.email) lastKnownPriceLabsEmail = cand.email;
+          return { outcome: "switched" };
+        }
+        if (switchAttempt.reason === "needs_login") {
+          return { outcome: "needs_login" };
+        }
+      }
+      return { outcome: "exhausted" };
+    };
+
+    if (failedOnDashboard) {
+      // Pre-switch already failed while staying on pl_experts_dashboard; try remaining candidates right here
+      const res = await tryRemainingCandidatesOnDashboard("", true);
+      if (res.outcome !== "switched") {
+        await chrome.tabs.update(tabId, { url: cleanUrl }).catch(() => {});
+        return;
+      }
+    }
+
+    for (let round = 0; round < candidates.length + 1; round++) {
+      await waitForListingPage();
+
+      const curTab = await chrome.tabs.get(tabId);
+      const curUrl = curTab.url || "";
+      if (curUrl.includes("sign_in") || curUrl.includes("login")) return;
+
+      const [{ result: pageState }] = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: inspectPriceLabsListingStateInPage,
+        args: [listingId]
+      });
+
+      if (pageState?.banner?.email) {
+        lastKnownPriceLabsEmail = pageState.banner.email;
+      }
+
+      if (pageState?.status === "loaded") {
+        const bannerEmail = (pageState.banner?.email || "").toLowerCase();
+        if (snAccountId && bannerEmail) {
+          let winningAccount = candidates.find((c) => c.email && c.email === bannerEmail);
+          if (!winningAccount) {
+            if (bannerEmail === MASTER_ACCOUNT_EMAIL) {
+              winningAccount = { name: MASTER_USER_LABEL, email: MASTER_ACCOUNT_EMAIL, accountType: "master", tag: MASTER_USER_LABEL };
+            } else {
+              winningAccount = {
+                name: lastTriedCandidate?.name || bannerEmail,
+                email: bannerEmail,
+                accountType: "expert",
+                tag: EXPERT_DEFAULT_TAG
+              };
+            }
+          }
+          await saveSnAccountMapping(snAccountId, winningAccount);
+        }
+        return;
+      }
+
+      if (pageState?.status === "needs_login") return;
+
+      const res = await tryRemainingCandidatesOnDashboard(
+        pageState?.status === "no_listings" ? (pageState.banner?.email || "") : "",
+        false
+      );
+      if (res.outcome !== "switched") return;
+    }
+  } catch (err) {
+    console.warn("[Synchronest] Auto-switch listing check ended:", err?.message || err);
+  } finally {
+    handledDeskListingTabs.delete(tabId);
+  }
+}
+
+async function handleOpenDeskListing(request, senderTab) {
+  const { rawUrl, cleanUrl, snAccountId, listingId, reportClientName, rowSubtitle, openInBackground } = request;
+  if (!cleanUrl) return { handled: false };
+
+  const candidates = await resolveDeskClientCandidates({
+    snAccountId,
+    reportClientName,
+    rowSubtitle,
+    senderTabId: senderTab?.id
+  });
+
+  const session = await getCurrentOpenPriceLabsSession();
+  const primary = candidates[0];
+
+  const createOpts = {
+    url: cleanUrl,
+    active: !openInBackground
+  };
+  if (senderTab && typeof senderTab.index === "number") {
+    createOpts.index = senderTab.index + 1;
+  }
+
+  // If we know the active PriceLabs email and it differs from our primary candidate's known email,
+  // go straight to pl_experts_dashboard to avoid flashing the blank "No Listings To Show" page.
+  const shouldPreSwitch = Boolean(
+    primary &&
+    primary.email &&
+    session.email &&
+    session.email !== primary.email
+  );
+
+  if (shouldPreSwitch) {
+    createOpts.url = "https://app.pricelabs.co/pl_experts_dashboard";
+  }
+
+  const newTab = await chrome.tabs.create(createOpts);
+  handledDeskListingTabs.add(newTab.id);
+
+  if (senderTab?.groupId && senderTab.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE) {
+    chrome.tabs.group({ tabIds: [newTab.id], groupId: senderTab.groupId }).catch(() => {});
+  }
+
+  if (shouldPreSwitch) {
+    (async () => {
+      const attempt = await switchCandidateAndOpenListing(newTab.id, primary, cleanUrl, listingId);
+      if (attempt.switched) {
+        await verifyAndRecoverListingTab(newTab.id, { cleanUrl, listingId, snAccountId, candidates, initialIndex: 1 });
+      } else if (attempt.reason !== "needs_login") {
+        // Stay on pl_experts_dashboard and immediately try remaining candidates
+        await verifyAndRecoverListingTab(newTab.id, {
+          cleanUrl,
+          listingId,
+          snAccountId,
+          candidates: [primary, ...candidates.slice(1)],
+          initialIndex: 1,
+          failedOnDashboard: true
+        });
+      } else {
+        handledDeskListingTabs.delete(newTab.id);
+      }
+    })();
+  } else {
+    verifyAndRecoverListingTab(newTab.id, { cleanUrl, listingId, snAccountId, candidates, initialIndex: 0 });
+  }
+
+  return { handled: true, tabId: newTab.id };
+}
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  const url = tab?.url || "";
+  if (url.includes("desk.synchronest.com") && (changeInfo.status === "loading" || changeInfo.status === "complete")) {
+    injectDeskInterceptor(tabId);
+    return;
+  }
+
+  if (url.includes("app.pricelabs.co/pl_experts_dashboard")) {
+    tabExpectedAccounts.delete(tabId);
+    return;
+  }
+
+  if (url.includes("app.pricelabs.co/pricing") && (changeInfo.status === "loading" || changeInfo.status === "complete")) {
+    injectPriceLabsSessionTracker(tabId);
+  }
+
+  // Fallback for right-click "Open link in new tab", pasted #sn-account= URLs,
+  // or clicking "Review Prices" on an older PriceLabs tab whose shared session changed in another tab.
+  if (
+    (changeInfo.status === "complete" || Boolean(changeInfo.url)) &&
+    url.includes("app.pricelabs.co/pricing") &&
+    url.includes("listings=") &&
+    !handledDeskListingTabs.has(tabId)
+  ) {
+    const { cleanUrl, snAccountId, listingId } = stripSnAccountHash(url);
+    const matchingCtx = recentDeskContexts.find(
+      (c) => (Date.now() - c.timestamp) < 20000 && ((snAccountId && c.snAccountId === snAccountId) || (listingId && c.listingId === listingId))
+    );
+    const expectedFromSelf = tabExpectedAccounts.get(tabId);
+    const expectedFromOpener = tab?.openerTabId ? tabExpectedAccounts.get(tab.openerTabId) : null;
+    const expectedTabAcc = (expectedFromSelf && (Date.now() - expectedFromSelf.timestamp) < 30000)
+      ? expectedFromSelf
+      : ((expectedFromOpener && (Date.now() - expectedFromOpener.timestamp) < 30000) ? expectedFromOpener : null);
+
+    if (!snAccountId && !matchingCtx && !expectedTabAcc) return;
+
+    if (expectedFromSelf) tabExpectedAccounts.delete(tabId);
+    handledDeskListingTabs.add(tabId);
+    (async () => {
+      if (snAccountId || matchingCtx) {
+        const candidates = await resolveDeskClientCandidates({
+          snAccountId: snAccountId || matchingCtx?.snAccountId || "",
+          reportClientName: matchingCtx?.reportClientName || "",
+          rowSubtitle: matchingCtx?.rowSubtitle || "",
+          senderTabId: matchingCtx?.senderTabId || null
+        });
+        await verifyAndRecoverListingTab(tabId, {
+          cleanUrl,
+          listingId,
+          snAccountId: snAccountId || matchingCtx?.snAccountId || "",
+          candidates,
+          initialIndex: 0
+        });
+      } else if (expectedTabAcc?.email) {
+        const stored = await chrome.storage.local.get(["clients"]);
+        const clients = Array.isArray(stored.clients) ? stored.clients : [];
+        const matchedClient = clients.find((c) => (c.email || "").trim().toLowerCase() === expectedTabAcc.email);
+        const isMaster = expectedTabAcc.email === MASTER_ACCOUNT_EMAIL;
+        await verifyAndRecoverListingTab(tabId, {
+          cleanUrl,
+          listingId,
+          snAccountId: "",
+          candidates: [{
+            name: matchedClient?.name || (isMaster ? MASTER_USER_LABEL : expectedTabAcc.email),
+            email: expectedTabAcc.email,
+            accountType: isMaster ? "master" : "expert",
+            tag: matchedClient?.tag || (isMaster ? MASTER_USER_LABEL : EXPERT_DEFAULT_TAG)
+          }],
+          initialIndex: 0
+        });
+      }
+    })();
+  }
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  deskTabClients.delete(tabId);
+  handledDeskListingTabs.delete(tabId);
+  tabExpectedAccounts.delete(tabId);
+});
+
+injectInterceptorIntoOpenDeskTabs();

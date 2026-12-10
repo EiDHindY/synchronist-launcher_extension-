@@ -1,4 +1,4 @@
-// Synchronest Launcher & Operations Popup Script (v2.0)
+// Synchronest Launcher & Operations Popup Script (v2.1)
 
 // Apply saved color-scheme override immediately before DOM ready
 (function initSavedTheme() {
@@ -454,6 +454,9 @@ document.addEventListener("DOMContentLoaded", () => {
       const statsParts = [];
       if (lastSyncSummary) {
         statsParts.push(`Scanned ${lastSyncSummary.expertTotal} Experts + ${lastSyncSummary.masterTotal} Master tags`);
+        if (lastSyncSummary.removedCount > 0) {
+          statsParts.push(`${lastSyncSummary.removedCount} stale removed`);
+        }
         if (lastSyncSummary.filteredOutCount > 0) {
           statsParts.push(`${lastSyncSummary.filteredOutCount} property/code tags skipped`);
         }
@@ -1429,8 +1432,12 @@ document.addEventListener("DOMContentLoaded", () => {
         const candNote = s.masterCandidatesCount > 0
           ? ` ${s.masterCandidatesCount} Master name(s) awaiting review.`
           : "";
-        const msg = s.addedCount > 0 || s.updatedCount > 0
-          ? `Sync complete: +${s.addedCount} Experts added, ${s.updatedCount} updated.${candNote}`
+        const syncParts = [];
+        if (s.addedCount > 0) syncParts.push(`+${s.addedCount} added`);
+        if (s.updatedCount > 0) syncParts.push(`${s.updatedCount} updated`);
+        if (s.removedCount > 0) syncParts.push(`${s.removedCount} stale removed`);
+        const msg = syncParts.length > 0
+          ? `Sync complete: ${syncParts.join(", ")}.${candNote}`
           : `Sync complete (${s.totalClients} saved clients).${candNote}`;
         if (s.addedCount > 0 || s.updatedCount > 0) currentPage = 1;
         showStatus(msg, "success", 7500);
@@ -1627,6 +1634,12 @@ document.addEventListener("DOMContentLoaded", () => {
         clients.push(newClient);
         showStatus(`Added client: ${name}`, "success");
       }
+      if (candKey) {
+        chrome.storage.local.get(["removedClientKeys"], (res) => {
+          const list = Array.isArray(res.removedClientKeys) ? res.removedClientKeys.filter((k) => k !== candKey) : [];
+          chrome.storage.local.set({ removedClientKeys: list });
+        });
+      }
     }
 
     saveClientsToStorage(() => {
@@ -1646,6 +1659,13 @@ document.addEventListener("DOMContentLoaded", () => {
     if (oldKey && myClientKeys.has(oldKey)) {
       myClientKeys.delete(oldKey);
       chrome.storage.local.set({ myClientKeys: Array.from(myClientKeys) });
+    }
+    if (oldKey) {
+      chrome.storage.local.get(["removedClientKeys"], (res) => {
+        const set = new Set(Array.isArray(res.removedClientKeys) ? res.removedClientKeys : []);
+        set.add(oldKey);
+        chrome.storage.local.set({ removedClientKeys: Array.from(set) });
+      });
     }
 
     saveClientsToStorage(() => {

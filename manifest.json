@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Synchronest Launcher & Operations",
-  "version": "2.0",
-  "description": "Launches Synchronest tab groups, syncs team client lists, and automates PriceLabs Expert & Master workflows.",
+  "version": "2.1",
+  "version_name": "2.1 (Auto-Switch Expert & Master Listings)",
+  "description": "Launches Synchronest tab groups, syncs & prunes client lists, and auto-switches PriceLabs Expert & Master accounts from Pacing Desk and Pricing Dashboard.",
   "permissions": [
     "tabs",
     "tabGroups",
