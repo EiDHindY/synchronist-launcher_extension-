@@ -259,7 +259,13 @@
     <main id="view-clients" class="view-panel">
       <!-- Toolbar (+ Add Client first on left, Update Clients + ! info toggletip on right) -->
       <div class="clients-toolbar">
-        <h2 id="clients-heading" class="section-heading">Team Client Directory</h2>
+        <div class="clients-heading-group">
+          <h2 id="clients-heading" class="section-heading">Team Client Directory</h2>
+          <div id="sync-result-badges" class="sync-result-badges hidden" role="group" aria-label="Latest update summary">
+            <button type="button" id="badge-new-count" class="badge badge-new badge-filter-btn hidden" aria-pressed="false" title="Show newly added clients">0 NEW</button>
+            <button type="button" id="badge-upd-count" class="badge badge-updated badge-filter-btn hidden" aria-pressed="false" title="Show updated clients">0 UPD</button>
+          </div>
+        </div>
         <div class="clients-actions-row">
           <button type="button" id="btn-show-add-form" class="btn btn-outline btn-toolbar">
             <svg class="btn-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -309,53 +315,6 @@
           </div>
         </div>
       </div>
-
-      <!-- Existing Bloated Master Tags Cleanup Banner (Shown only when legacy/unfiltered junk is stored) -->
-      <section id="master-cleanup-banner" class="cleanup-banner card hidden" aria-label="Clean Master Client List">
-        <div class="cleanup-content">
-          <div>
-            <strong id="master-cleanup-title">Filter Property &amp; Non-Name Tags from Master List</strong>
-            <p id="master-cleanup-text" class="cleanup-text"></p>
-          </div>
-          <div class="cleanup-actions">
-            <button type="button" id="btn-strip-reject-tags" class="btn btn-outline btn-sm">Remove Property/Code Tags</button>
-            <button type="button" id="btn-rescreen-auto-tags" class="btn btn-primary btn-sm">Re-Screen All Auto-Synced Master Tags</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- Option 2: Master Client Name Candidate Review Panel -->
-      <section id="master-review-card" class="master-review-card card hidden" aria-label="Review Master Client Name Candidates">
-        <div class="review-header">
-          <div>
-            <h3 id="master-review-title">Review Master Client Names (<span id="master-review-count">0</span>)</h3>
-            <p id="master-review-subtitle" class="help-text">High-confidence client names are pre-checked. Uncheck non-clients before saving — rejected tags stay ignored on future syncs.</p>
-          </div>
-          <span id="review-selected-badge" class="badge badge-new">0 SELECTED</span>
-        </div>
-
-        <div class="review-controls">
-          <div class="search-input-wrap no-margin flex-grow">
-            <svg class="input-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="11" cy="11" r="8"/>
-              <path d="m21 21-4.3-4.3"/>
-            </svg>
-            <input type="text" id="candidate-search" class="form-control form-control-sm with-leading-icon" placeholder="Filter candidate names...">
-          </div>
-          <div class="review-bulk-btns">
-            <button type="button" id="btn-cand-likely" class="btn btn-outline btn-xs">Likely Names</button>
-            <button type="button" id="btn-cand-all" class="btn btn-outline btn-xs">Check All</button>
-            <button type="button" id="btn-cand-none" class="btn btn-outline btn-xs">Uncheck All</button>
-          </div>
-        </div>
-
-        <div id="candidates-grid" class="candidates-grid" role="group" aria-label="Master Client Candidates" tabindex="0"></div>
-
-        <div class="review-footer">
-          <button type="button" id="btn-commit-candidates" class="btn btn-primary btn-sm">Save Checked Clients (0) &amp; Ignore Rest</button>
-          <button type="button" id="btn-ignore-all-candidates" class="btn btn-outline btn-sm">Ignore All</button>
-        </div>
-      </section>
 
       <!-- Search, Filters & Page Size Controls -->
       <div class="clients-filter-bar">
@@ -414,13 +373,57 @@
           <button type="button" id="btn-next-page" class="btn btn-outline btn-sm">Next</button>
         </div>
       </div>
+
+      <!-- Option 2: Master Client Name Candidate Review Panel (Below Client Listing) -->
+      <section id="master-review-card" class="master-review-card card hidden" aria-label="Review Master Client Name Candidates">
+        <div class="review-header">
+          <div>
+            <h3 id="master-review-title">Review Master Client Names (<span id="master-review-count">0</span>)</h3>
+            <p id="master-review-subtitle" class="help-text">High-confidence client names are pre-checked. Uncheck non-clients before saving — rejected tags stay ignored on future syncs.</p>
+          </div>
+          <span id="review-selected-badge" class="badge badge-new">0 SELECTED</span>
+        </div>
+
+        <div class="review-controls">
+          <div class="search-input-wrap no-margin flex-grow">
+            <svg class="input-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/>
+              <path d="m21 21-4.3-4.3"/>
+            </svg>
+            <input type="text" id="candidate-search" class="form-control form-control-sm with-leading-icon" placeholder="Filter candidate names...">
+          </div>
+          <div class="review-bulk-btns">
+            <button type="button" id="btn-cand-likely" class="btn btn-outline btn-xs">Likely Names</button>
+            <button type="button" id="btn-cand-all" class="btn btn-outline btn-xs">Check All</button>
+            <button type="button" id="btn-cand-none" class="btn btn-outline btn-xs">Uncheck All</button>
+          </div>
+        </div>
+
+        <div id="candidates-grid" class="candidates-grid" role="group" aria-label="Master Client Candidates" tabindex="0"></div>
+
+        <div class="review-footer">
+          <button type="button" id="btn-commit-candidates" class="btn btn-primary btn-sm">Save Checked Clients (0) &amp; Ignore Rest</button>
+          <button type="button" id="btn-ignore-all-candidates" class="btn btn-outline btn-sm">Ignore All</button>
+        </div>
+      </section>
+
+      <!-- Existing Bloated Master Tags Cleanup Banner (Shown only when legacy/unfiltered junk is stored) -->
+      <section id="master-cleanup-banner" class="cleanup-banner card hidden" aria-label="Clean Master Client List">
+        <div class="cleanup-content">
+          <div>
+            <strong id="master-cleanup-title">Filter Property &amp; Non-Name Tags from Master List</strong>
+            <p id="master-cleanup-text" class="cleanup-text"></p>
+          </div>
+          <div class="cleanup-actions">
+            <button type="button" id="btn-strip-reject-tags" class="btn btn-outline btn-sm">Remove Property/Code Tags</button>
+            <button type="button" id="btn-rescreen-auto-tags" class="btn btn-primary btn-sm">Re-Screen All Auto-Synced Master Tags</button>
+          </div>
+        </div>
+      </section>
     </main>
 
     <!-- Bottom Footer (Export Clients JSON & Version) -->
     <footer class="app-footer">
-      <div class="footer-left">
-        <span id="header-new-badge" class="badge badge-new hidden">0 NEW</span>
-      </div>
       <div class="footer-badges">
         <button type="button" id="btn-export-clients" class="btn btn-outline btn-xs" title="Download default_clients.json for team bundle">
           <svg class="btn-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

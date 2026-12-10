@@ -24,7 +24,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Navigation & Header Elements
   const btnLaunchBookmarks = document.getElementById("btn-launch-bookmarks");
-  const headerNewBadge = document.getElementById("header-new-badge");
+  const syncResultBadges = document.getElementById("sync-result-badges");
+  const badgeNewCount = document.getElementById("badge-new-count");
+  const badgeUpdCount = document.getElementById("badge-upd-count");
   const tabTasksBtn = document.getElementById("tab-tasks-btn");
   const tabClientsBtn = document.getElementById("tab-clients-btn");
   const viewTasks = document.getElementById("view-tasks");
@@ -418,14 +420,31 @@ document.addEventListener("DOMContentLoaded", () => {
     pillMasterCount.textContent = masterCount;
 
     if (changed.length > 0) {
-      const parts = [];
-      if (newCount > 0) parts.push(`${newCount} NEW`);
-      if (updCount > 0) parts.push(`${updCount} UPD`);
-      headerNewBadge.textContent = parts.join(" · ");
-      headerNewBadge.classList.remove("hidden");
+      if (newCount > 0) {
+        badgeNewCount.textContent = `${newCount} NEW`;
+        badgeNewCount.classList.remove("hidden");
+      } else {
+        badgeNewCount.classList.add("hidden");
+      }
+
+      if (updCount > 0) {
+        badgeUpdCount.textContent = `${updCount} UPD`;
+        badgeUpdCount.classList.remove("hidden");
+      } else {
+        badgeUpdCount.classList.add("hidden");
+      }
+
+      syncResultBadges.classList.remove("hidden");
     } else {
-      headerNewBadge.classList.add("hidden");
+      badgeNewCount.classList.add("hidden");
+      badgeUpdCount.classList.add("hidden");
+      syncResultBadges.classList.add("hidden");
     }
+
+    if ((activeClientsFilter === "new" && newCount === 0) || (activeClientsFilter === "updated" && updCount === 0)) {
+      activeClientsFilter = "all";
+    }
+    syncFilterControlsUI();
 
     btnSyncInfo.classList.toggle("has-changes", changed.length > 0);
     if (lastSyncSummary || changed.length > 0) {
@@ -624,6 +643,7 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
       candidateSearch.value = "";
+      if (res.addedCount > 0) currentPage = 1;
       showStatus(`Added ${res.addedCount} Master client(s); permanently ignored ${res.rejectedCount} non-client tag(s).`, "success", 7000);
       loadClientsAndDraft();
     });
@@ -1227,14 +1247,33 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   // --- Clients Directory Table, Search, Filter & Pagination ---
+  function syncFilterControlsUI() {
+    filterPills.forEach((p) => {
+      p.classList.toggle("active", p.dataset.filter === activeClientsFilter);
+    });
+    badgeNewCount.setAttribute("aria-pressed", activeClientsFilter === "new" ? "true" : "false");
+    badgeUpdCount.setAttribute("aria-pressed", activeClientsFilter === "updated" ? "true" : "false");
+  }
+
+  function setClientsFilter(filterName) {
+    activeClientsFilter = filterName;
+    syncFilterControlsUI();
+    currentPage = 1;
+    renderClientsList();
+  }
+
   filterPills.forEach((pill) => {
     pill.addEventListener("click", () => {
-      filterPills.forEach((p) => p.classList.remove("active"));
-      pill.classList.add("active");
-      activeClientsFilter = pill.dataset.filter;
-      currentPage = 1;
-      renderClientsList();
+      setClientsFilter(pill.dataset.filter);
     });
+  });
+
+  badgeNewCount.addEventListener("click", () => {
+    setClientsFilter(activeClientsFilter === "new" ? "all" : "new");
+  });
+
+  badgeUpdCount.addEventListener("click", () => {
+    setClientsFilter(activeClientsFilter === "updated" ? "all" : "updated");
   });
 
   clientsSearch.addEventListener("input", () => {
@@ -1271,6 +1310,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const filtered = sorted.filter((c) => {
       if (activeClientsFilter === "my" && !isMyClient(c)) return false;
       if (activeClientsFilter === "changed" && c.syncStatus !== "new" && c.syncStatus !== "updated") return false;
+      if (activeClientsFilter === "new" && c.syncStatus !== "new") return false;
+      if (activeClientsFilter === "updated" && c.syncStatus !== "updated") return false;
       if (activeClientsFilter === "expert" && c.accountType !== "expert") return false;
       if (activeClientsFilter === "master" && c.accountType !== "master") return false;
       if (query) {
@@ -1391,6 +1432,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const msg = s.addedCount > 0 || s.updatedCount > 0
           ? `Sync complete: +${s.addedCount} Experts added, ${s.updatedCount} updated.${candNote}`
           : `Sync complete (${s.totalClients} saved clients).${candNote}`;
+        if (s.addedCount > 0 || s.updatedCount > 0) currentPage = 1;
         showStatus(msg, "success", 7500);
         loadClientsAndDraft();
       } else {
@@ -1406,6 +1448,9 @@ document.addEventListener("DOMContentLoaded", () => {
       delete copy.syncStatus;
       return copy;
     });
+    if (activeClientsFilter === "changed" || activeClientsFilter === "new" || activeClientsFilter === "updated") {
+      activeClientsFilter = "all";
+    }
     saveClientsToStorage(() => {
       showStatus("Cleared New/Updated highlights.", "info", 2500);
     });

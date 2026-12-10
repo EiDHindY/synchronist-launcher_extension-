@@ -1300,8 +1300,53 @@ body.tab-mode .my-clients-subhead {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.55rem 0.65rem;
   flex-wrap: wrap;
+}
+
+.clients-heading-group {
+  display: none;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+}
+
+.clients-heading-group:has(> .sync-result-badges:not(.hidden)) {
+  display: flex;
+}
+
+body.tab-mode .clients-heading-group {
+  display: flex;
+}
+
+.sync-result-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.badge-filter-btn {
+  font-family: inherit;
+  cursor: pointer;
+  transition: filter 120ms ease, box-shadow 120ms ease, scale 110ms ease;
+}
+
+.badge-filter-btn:hover {
+  filter: brightness(0.95);
+}
+
+.badge-filter-btn:active {
+  scale: 0.97;
+}
+
+.badge-filter-btn.badge-new[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--sage-border) 42%, transparent);
+}
+
+.badge-filter-btn.badge-updated[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--sky-border) 42%, transparent);
 }
 
 .section-heading {
@@ -2278,18 +2323,12 @@ body.tab-mode .candidates-grid {
 /* Bottom Footer */
 .app-footer {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: center;
   gap: 0.5rem;
   padding-block-start: 0.55rem;
   margin-block-start: auto;
   border-block-start: 1px solid var(--border-row);
-}
-
-.footer-left {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
 }
 
 .footer-badges {
@@ -2322,6 +2361,10 @@ body.tab-mode .candidates-grid {
   .btn-header-launch,
   .btn-primary {
     border: 2px solid ButtonText;
+  }
+
+  .badge-filter-btn[aria-pressed="true"] {
+    outline: 2px solid Highlight;
   }
 }
 
