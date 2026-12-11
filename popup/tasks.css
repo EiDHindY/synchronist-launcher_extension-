@@ -1,0 +1,211 @@
+/**
+ * Quick Tasks Tab Styles — My Clients Grid, Unified Search & Tile Action Buttons
+ *
+ * Popup height budget (Chrome caps extension popups at 600px max):
+ * Keep `.my-clients-grid` bounded to `225px` in popup mode so the My Clients card,
+ * tabs, header, 1–2 line status banners, and footer fit cleanly inside 600px
+ * without triggering an outer page scrollbar on Quick Tasks.
+ */
+
+.tasks-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+/* Widen and add comfortable breathing room when opened in full browser tab mode */
+body.tab-mode .tasks-layout {
+  max-inline-size: 980px;
+  inline-size: 100%;
+  margin-inline: auto;
+}
+
+body.tab-mode .tasks-card {
+  inline-size: 100%;
+  padding: 1.35rem 1.5rem;
+}
+
+/* My Clients Card & Search Box */
+#my-clients-section .section-header-row {
+  margin-block-end: 0.55rem;
+}
+
+.my-clients-search-wrap {
+  display: block;
+  margin-block: 0 0.5rem;
+}
+
+.my-clients-search-wrap .form-control-search {
+  padding-block: 0.4rem;
+  padding-inline: 1.95rem 0.55rem;
+  font-size: 0.8125rem;
+  min-block-size: 2rem;
+}
+
+.form-control-search::-webkit-search-cancel-button {
+  cursor: pointer;
+}
+
+.my-clients-search-wrap .input-leading-icon {
+  inset-inline-start: 0.6rem;
+}
+
+.my-clients-no-match {
+  margin-block: 0.2rem 0.1rem;
+}
+
+/* Scrollable inner client list; bounded to 225px so popup mode never overflows 600px vertically */
+.my-clients-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.5rem;
+  max-block-size: 225px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  /* Allow outer scroll chaining in Clients/form views without blocking inner wheel scrolling */
+  overscroll-behavior-y: auto;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: auto;
+}
+
+body.tab-mode .my-clients-grid {
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  max-block-size: 460px;
+}
+
+/* Individual Pinned / Matched Client Tile */
+.my-client-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  padding: 0.62rem 0.8rem;
+  background-color: var(--surface-zebra);
+  border: 1px solid var(--border-row);
+  border-radius: var(--radius-sm);
+  transition: background-color 130ms ease, border-color 130ms ease;
+}
+
+.my-tile-select-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  inline-size: 100%;
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-family: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.my-client-tile:hover {
+  background-color: var(--surface-hover);
+  border-color: var(--border-subtle);
+}
+
+.my-client-tile.is-selected {
+  border-color: var(--accent-border);
+  background-color: var(--accent-bg);
+}
+
+.my-tile-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.my-tile-name {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+
+.my-tile-meta {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.my-tile-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding-block-start: 0.45rem;
+  border-block-start: 1px solid var(--border-row);
+}
+
+.my-tile-launchers {
+  display: flex;
+  gap: 0.35rem;
+}
+
+/* Quick unpin X button shown on pinned client tiles */
+.btn-unpin-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1.65rem;
+  block-size: 1.65rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.btn-unpin-tile:hover {
+  background-color: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-ink);
+}
+
+/* Group heading inserted above search results ("My Clients" / "All Other Clients") */
+.my-clients-subhead {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+  padding: 0.15rem 0.1rem 0.05rem;
+}
+
+.my-clients-subhead:not(:first-child) {
+  margin-block-start: 0.2rem;
+}
+
+body.tab-mode .my-clients-subhead {
+  grid-column: 1 / -1;
+}
+
+/* Shared "+ My Client" / "My Client ✓" Pin Toggle Button */
+.btn-pin-client {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.24rem 0.55rem;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--surface-1);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.btn-pin-client:hover {
+  background-color: var(--accent-bg);
+  border-color: var(--accent-border);
+  color: var(--accent-bright);
+}
+
+.btn-pin-client[aria-pressed="true"] {
+  background-color: var(--accent-bg);
+  border-color: var(--accent-border);
+  color: var(--accent-bright);
+}

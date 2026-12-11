@@ -1,9 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Synchronest Launcher & Operations",
-  "version": "2.1",
-  "version_name": "2.1 (Auto-Switch Expert & Master Listings)",
-  "description": "Launches Synchronest tab groups, syncs & prunes client lists, and auto-switches PriceLabs Expert & Master accounts from Pacing Desk and Pricing Dashboard.",
+  "name": "Synchronest Operations",
+  "version": "2.2",
+  "description": "Launches Synchronest tab groups, syncs client rosters, and automates PriceLabs & Pacing Desk workflows.",
   "permissions": [
     "tabs",
     "tabGroups",
@@ -15,6 +14,22 @@
     "*://app.pricelabs.co/*",
     "*://desk.synchronest.com/*"
   ],
+  "content_scripts": [
+    {
+      "matches": ["*://desk.synchronest.com/*"],
+      "js": ["scripts/desk_interceptor.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["*://app.pricelabs.co/pricing*"],
+      "js": [
+        "scripts/dom_helpers.js",
+        "scripts/pricelabs_tracker.js",
+        "scripts/neighborhood_duplicate.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
   "icons": {
     "128": "icon.png"
   },
@@ -23,6 +38,7 @@
     "default_popup": "popup.html"
   },
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "type": "module"
   }
 }

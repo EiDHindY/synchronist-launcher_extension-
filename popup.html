@@ -1,11 +1,22 @@
 <!DOCTYPE html>
+<!--
+  Synchronest Operations — Extension Popup & Full-Page Workspace Entry
+  Layout structure:
+    - Fixed compact header (brand lockup, Launch Tabs bookmark launcher, Light/Dark theme switch)
+    - 3-tab ARIA navigation strip: Quick Tasks | Features | Clients
+    - Shared live status banner + Add/Edit Client modal card (usable from Quick Tasks & Clients)
+    - Three tabpanels (#view-tasks, #view-features, #view-clients)
+    - Bottom footer with default_clients.json export and version badge
+-->
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
   <title>Synchronest Operations</title>
-  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="popup/base.css">
+  <link rel="stylesheet" href="popup/tasks.css">
+  <link rel="stylesheet" href="popup/clients.css">
 </head>
 <body>
   <!-- Inline SVG Symbol Sprite (LBD & Pacing icons reused across client cards) -->
@@ -76,14 +87,28 @@
     </header>
 
     <!-- Workspace Navigation Tabs -->
-    <nav class="nav-tabs" aria-label="Workspace Sections">
-      <button type="button" id="tab-tasks-btn" class="nav-tab active" data-target="view-tasks">
+    <nav class="nav-tabs" role="tablist" aria-label="Workspace Sections">
+      <button type="button" id="tab-tasks-btn" class="nav-tab active" role="tab" aria-selected="true" aria-controls="view-tasks" data-target="view-tasks">
         <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
         </svg>
         <span>Quick Tasks</span>
       </button>
-      <button type="button" id="tab-clients-btn" class="nav-tab" data-target="view-clients">
+      <button type="button" id="tab-features-btn" class="nav-tab" role="tab" aria-selected="false" aria-controls="view-features" data-target="view-features">
+        <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="4" y1="21" x2="4" y2="14"/>
+          <line x1="4" y1="10" x2="4" y2="3"/>
+          <line x1="12" y1="21" x2="12" y2="12"/>
+          <line x1="12" y1="8" x2="12" y2="3"/>
+          <line x1="20" y1="21" x2="20" y2="16"/>
+          <line x1="20" y1="12" x2="20" y2="3"/>
+          <line x1="1" y1="14" x2="7" y2="14"/>
+          <line x1="9" y1="8" x2="15" y2="8"/>
+          <line x1="17" y1="16" x2="23" y2="16"/>
+        </svg>
+        <span>Features</span>
+      </button>
+      <button type="button" id="tab-clients-btn" class="nav-tab" role="tab" aria-selected="false" aria-controls="view-clients" data-target="view-clients">
         <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
           <circle cx="9" cy="7" r="4"/>
@@ -94,6 +119,7 @@
       </button>
     </nav>
 
+    <main>
     <!-- Status Message Banner -->
     <div id="status-banner" class="status-banner hidden" role="status" aria-live="polite"></div>
 
@@ -143,7 +169,7 @@
     </form>
 
     <!-- VIEW 1: Quick Tasks -->
-    <main id="view-tasks" class="view-panel active">
+    <section id="view-tasks" class="view-panel active" role="tabpanel" aria-labelledby="tab-tasks-btn">
       <div class="tasks-layout">
         <!-- Pinned Frequently-Used Clients Group ("My Clients") -->
         <section id="my-clients-section" class="card tasks-card" aria-label="My Clients Quick Access">
@@ -152,12 +178,12 @@
               <span class="field-label no-margin">My Clients</span>
               <span id="my-clients-count" class="badge badge-master">0</span>
             </div>
-            <button type="button" id="btn-browse-all-clients" class="btn btn-outline btn-xs" title="Browse &amp; pin clients from the full directory">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <button type="button" id="btn-quick-add-client" class="btn btn-outline btn-xs" title="Add New Client" aria-label="Add New Client">
+              <svg class="btn-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <line x1="12" y1="5" x2="12" y2="19"/>
                 <line x1="5" y1="12" x2="19" y2="12"/>
               </svg>
-              <span>Manage</span>
+              <span>Add New Client</span>
             </button>
           </div>
           <search id="my-clients-search-wrap" class="search-input-wrap my-clients-search-wrap" aria-label="Search my clients or all clients">
@@ -183,88 +209,59 @@
           <div id="my-clients-list" class="my-clients-grid hidden"></div>
           <p id="my-clients-no-match" class="help-text my-clients-no-match hidden"></p>
           <p id="my-clients-empty" class="help-text">
-            Pin clients you manage often for instant 1-click access here. Search above, choose below, or open <strong>Clients</strong> and click <strong>+ My Client</strong>.
+            Pin clients you manage often for instant 1-click access here. Search above, or open <strong>Clients</strong> and click <strong>+ My Client</strong>.
           </p>
         </section>
+      </div>
+    </section>
 
-        <!-- Dropdown & Quick Add Client (Single Row) -->
-        <section class="card tasks-card" aria-label="Find Any Client">
-          <span id="find-any-client-label" class="field-label">Browse All Clients</span>
-          <div class="quick-client-toolbar">
-            <div class="client-picker-wrap">
-              <button
-                type="button"
-                id="client-picker-btn"
-                class="form-control form-control-sm branded-select-trigger"
-                popovertarget="client-picker-popover"
-                role="combobox"
-                aria-haspopup="listbox"
-                aria-expanded="false"
-                aria-controls="client-picker-popover"
-                aria-label="Choose a Client"
-              >
-                <span id="client-picker-label" class="client-picker-label">All</span>
-                <svg class="select-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="m6 9 6 6 6-6"/>
-                </svg>
-              </button>
-              <div
-                id="client-picker-popover"
-                popover="auto"
-                role="listbox"
-                aria-label="Choose a Client"
-                class="client-picker-popover"
-              ></div>
-            </div>
+    <!-- VIEW 2: Features (Extension Automation Toggles) -->
+    <section id="view-features" class="view-panel" role="tabpanel" aria-labelledby="tab-features-btn">
+      <div class="features-layout">
+        <section class="card features-card" aria-label="Pacing Desk Automation">
+          <span class="field-label">Pacing Desk Integration</span>
+          <label class="feature-toggle-row" for="toggle-desk-autoswitch">
+            <span class="feature-toggle-copy">
+              <span class="feature-toggle-title">Desk Auto-Switch</span>
+              <span class="feature-toggle-desc">
+                Intercept Pacing Desk listing arrows and Review Prices links to auto-switch PriceLabs accounts and open the target listing.
+              </span>
+            </span>
+            <span class="toggle-control">
+              <input type="checkbox" id="toggle-desk-autoswitch" class="toggle-switch-input" role="switch" checked>
+              <span class="toggle-switch-track" aria-hidden="true">
+                <span class="toggle-switch-thumb"></span>
+              </span>
+            </span>
+          </label>
+        </section>
 
-            <button type="button" id="btn-quick-add-client" class="btn btn-outline btn-quick-add" title="Add New Client" aria-label="Add New Client">
-              <svg class="btn-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="12" y1="5" x2="12" y2="19"/>
-                <line x1="5" y1="12" x2="19" y2="12"/>
-              </svg>
-              <span>Add</span>
-            </button>
-          </div>
-
-          <!-- Selected Client Info Card -->
-          <div id="selected-client-card" class="client-info-card hidden">
-            <div class="client-info-header">
-              <h3 id="info-client-name">Client Name</h3>
-              <div class="info-badges">
-                <button type="button" id="btn-toggle-selected-my-client" class="btn-pin-client" title="Pin or unpin from My Clients">+ My Client</button>
-                <span id="info-client-sync-badge" class="badge hidden">NEW</span>
-                <span id="info-client-type" class="badge badge-expert">Expert Linked</span>
-              </div>
-            </div>
-            <div class="client-info-details">
-              <p><span class="meta-key">Account</span> <span id="info-client-email" class="meta-val">-</span></p>
-              <p id="info-client-tag-row"><span class="meta-key">Filter Tag</span> <span id="info-client-tag" class="meta-val">Synchronest</span></p>
-            </div>
-            <div class="client-info-actions">
-              <button type="button" id="btn-task-lbd" class="btn-row-task btn-card-lbd" disabled title="Open Multi-Calendar (Last Booked Date)">
-                <svg class="btn-task-icon" width="13" height="13" aria-hidden="true"><use href="#icon-lbd"/></svg>
-                <span>LBD</span>
-              </button>
-              <button type="button" id="btn-task-pacing" class="btn-row-task btn-card-pacing" disabled title="Open Pricing Dashboard &amp; Report Builder">
-                <svg class="btn-task-icon" width="13" height="13" aria-hidden="true"><use href="#icon-pacing"/></svg>
-                <span>Pacing</span>
-              </button>
-            </div>
-          </div>
+        <section class="card features-card" aria-label="PriceLabs Calendar Enhancements">
+          <span class="field-label">PriceLabs Listing Tools</span>
+          <label class="feature-toggle-row" for="toggle-neighborhood-duplicate">
+            <span class="feature-toggle-copy">
+              <span class="feature-toggle-title">Neighborhood Data Duplicate</span>
+              <span class="feature-toggle-desc">
+                Show a Duplicate button when hovering Neighborhood Data in PriceLabs so you can open it in a new tab alongside Calendar.
+              </span>
+            </span>
+            <span class="toggle-control">
+              <input type="checkbox" id="toggle-neighborhood-duplicate" class="toggle-switch-input" role="switch" checked>
+              <span class="toggle-switch-track" aria-hidden="true">
+                <span class="toggle-switch-thumb"></span>
+              </span>
+            </span>
+          </label>
         </section>
       </div>
-    </main>
+    </section>
 
-    <!-- VIEW 2: Client Directory (Sync, Search, Table/Cards & Pagination) -->
-    <main id="view-clients" class="view-panel">
+    <!-- VIEW 3: Client Directory (Sync, Search, Table/Cards & Pagination) -->
+    <section id="view-clients" class="view-panel" role="tabpanel" aria-labelledby="tab-clients-btn">
       <!-- Toolbar (+ Add Client first on left, Update Clients + ! info toggletip on right) -->
       <div class="clients-toolbar">
         <div class="clients-heading-group">
           <h2 id="clients-heading" class="section-heading">Team Client Directory</h2>
-          <div id="sync-result-badges" class="sync-result-badges hidden" role="group" aria-label="Latest update summary">
-            <button type="button" id="badge-new-count" class="badge badge-new badge-filter-btn hidden" aria-pressed="false" title="Show newly added clients">0 NEW</button>
-            <button type="button" id="badge-upd-count" class="badge badge-updated badge-filter-btn hidden" aria-pressed="false" title="Show updated clients">0 UPD</button>
-          </div>
         </div>
         <div class="clients-actions-row">
           <button type="button" id="btn-show-add-form" class="btn btn-outline btn-toolbar">
@@ -316,31 +313,20 @@
         </div>
       </div>
 
-      <!-- Search, Filters & Page Size Controls -->
+      <!-- Search & Filter Controls -->
       <div class="clients-filter-bar">
-        <div class="search-controls-row">
-          <div class="search-input-wrap no-margin flex-grow">
-            <svg class="input-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="11" cy="11" r="8"/>
-              <path d="m21 21-4.3-4.3"/>
-            </svg>
-            <input type="text" id="clients-search" class="form-control form-control-search with-leading-icon" placeholder="Search clients by name, email, or filter tag...">
-          </div>
-          <div class="page-size-wrap">
-            <label for="select-page-size" class="page-size-label">Rows</label>
-            <select id="select-page-size" class="form-control form-control-sm" aria-label="Rows per page">
-              <option value="50" selected>50</option>
-              <option value="100">100</option>
-              <option value="250">250</option>
-              <option value="all">All</option>
-            </select>
-          </div>
+        <div class="search-input-wrap no-margin">
+          <svg class="input-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"/>
+            <path d="m21 21-4.3-4.3"/>
+          </svg>
+          <input type="text" id="clients-search" class="form-control form-control-search with-leading-icon" placeholder="Search clients by name, email, or filter tag...">
         </div>
 
         <div class="filter-pills">
           <button type="button" class="filter-pill active" data-filter="all">All (<span id="pill-all-count">0</span>)</button>
           <button type="button" class="filter-pill" data-filter="my">My Clients (<span id="pill-my-count">0</span>)</button>
-          <button type="button" class="filter-pill" data-filter="changed">New / Updated (<span id="pill-changed-count">0</span>)</button>
+          <button type="button" class="filter-pill" data-filter="changed">New / UPD (<span id="pill-changed-count">0</span>)</button>
           <button type="button" class="filter-pill" data-filter="expert">Expert (<span id="pill-expert-count">0</span>)</button>
           <button type="button" class="filter-pill" data-filter="master">Master (<span id="pill-master-count">0</span>)</button>
         </div>
@@ -420,6 +406,7 @@
           </div>
         </div>
       </section>
+    </section>
     </main>
 
     <!-- Bottom Footer (Export Clients JSON & Version) -->
@@ -433,11 +420,11 @@
           </svg>
           <span>Export Clients JSON</span>
         </button>
-        <span class="badge version-badge" title="v2.1: Auto-switch Expert &amp; Master listings from Pacing Desk &amp; Review Prices + stale Expert cleanup">v2.1</span>
+        <span class="badge version-badge" title="v2.2: Features tab toggles, Neighborhood Data Duplicate, streamlined Quick Tasks, Retry overlays, and modular refactor">v2.2</span>
       </div>
     </footer>
   </div>
 
-  <script src="popup.js"></script>
+  <script type="module" src="popup.js"></script>
 </body>
 </html>
